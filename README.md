@@ -179,17 +179,17 @@ EndStructure
 
 ```purebasic
 Structure IntMapData
-  Array slots.l(0)             ; Hash index (`.l` = 32 bits saves memory):
+  Array indexSlots.l(0)        ; Hash index (`.l` = 32 bits saves memory):
                                ;   0 = empty, -1 = tombstone,
                                ;   else denseIndex + 1
   Array entries.IntMapEntry(0) ; Dense array; insertion order
   Array liveBits.i(0)          ; One bit per dense slot: 1 = live, 0 = hole
-  mask.i                       ; `slotsSize` - 1 (power-of-two mask)
-  shift.i                      ; 64 - log2(`slotsSize`)
-  slotsSize.i                  ; Size of the index array (power of two)
-  entriesCap.i                 ; Capacity of the dense array (power of two)
-  used.i                       ; Next free dense slot (live entries + holes)
-  count.i                      ; Number of live entries
+  indexMask.i                  ; `indexSize` - 1 (power-of-two mask)
+  indexShift.i                 ; 64 - log2(`indexSize`)
+  indexSize.i                  ; Size of the index array (power of two)
+  entriesCapacity.i            ; Capacity of the dense array (power of two)
+  entriesUsed.i                ; Next free dense slot (live entries + holes)
+  liveEntries.i                ; Number of live entries
   indexTombstones.i            ; Number of tombstones in the index
 EndStructure
 ```
@@ -246,7 +246,7 @@ Returns the next live dense index greater than or equal to `fromIndex`, or `-1` 
 
 ## Deletion Behaviour
 
-`Remove()` marks the dense slot as a hole and the index slot as a tombstone, and does not decrease `used`. Cleanup happens automatically at the next growth step, and the map cannot bloat in the process: the dense array is only doubled while more than half of the slots are live, otherwise it is compacted in place without allocating new memory. Consequently `entriesCap < 4 * count` holds at every growth step, so the overhead is bounded.
+`Remove()` marks the dense slot as a hole and the index slot as a tombstone, and does not decrease `entriesUsed`. Cleanup happens automatically at the next growth step, and the map cannot bloat in the process: the dense array is only doubled while more than half of the slots are live, otherwise it is compacted in place without allocating new memory. Consequently `entriesCapacity < 4 * liveEntries` holds at every growth step, so the overhead is bounded.
 
 The one case that needs attention is a mass deletion with no subsequent inserts: the holes then stay until something triggers cleanup, which lengthens the probe chains and makes iteration skip over holes. Calling `Compact()` once resolves it.
 

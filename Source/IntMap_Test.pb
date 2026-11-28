@@ -67,7 +67,7 @@ EndIf
 
 Define i, n, ok, round, removed
 Define startSlot, runLength, maxRun, index
-Define.q hiKey
+Define.q highKey
 
 PrintN("--- 1) Basic operations ---")
 
@@ -280,18 +280,18 @@ PrintN("--- 6b) Index distribution (probe runs) ---")
 ; into one run and turn each lookup into a linear scan. The correctness checks
 ; above cannot see that difference - this one can.
 startSlot = 0
-While startSlot < *intMap\slotsSize
-  If *intMap\slots(startSlot) = 0
+While startSlot < *intMap\indexSize
+  If *intMap\indexSlots(startSlot) = 0
     Break ; Start on a free slot, so no run is split
   EndIf
   startSlot + 1
 Wend
-AssertEq(Bool(startSlot < *intMap\slotsSize), #True, "Index has free slots")
+AssertEq(Bool(startSlot < *intMap\indexSize), #True, "Index has free slots")
 
 maxRun = 0
 runLength = 0
-For i = 0 To *intMap\slotsSize - 1
-  If *intMap\slots((startSlot + i) & *intMap\mask)
+For i = 0 To *intMap\indexSize - 1
+  If *intMap\indexSlots((startSlot + i) & *intMap\indexMask)
     runLength + 1
     If runLength > maxRun
       maxRun = runLength
@@ -308,37 +308,37 @@ PrintN("--- 6c) Index distribution for keys that differ only in the upper 32 bit
 ; if the hash takes all 64 bits into account. A hash that used the lower 32 bits
 ; alone would send every key to the same start slot. 2000 keys keep that failure
 ; fast enough to be reported instead of hanging the run. The key is built in the
-; `.q` variable `hiKey`: shifting the `.i` counter itself would overflow on a
+; `.q` variable `highKey`: shifting the `.i` counter itself would overflow on a
 ; 32-bit build and test something else.
-Define.IntMap::IntMapData *hi = IntMap::New()
+Define.IntMap::IntMapData *highKeys = IntMap::New()
 For i = 1 To 2000
-  hiKey = i
-  hiKey = hiKey << 32
-  IntMap::Put(*hi, hiKey, i)
+  highKey = i
+  highKey = highKey << 32
+  IntMap::Put(*highKeys, highKey, i)
 Next
-AssertEq(IntMap::Count(*hi), 2000, "Count after 2000 high keys")
+AssertEq(IntMap::Count(*highKeys), 2000, "Count after 2000 high keys")
 
 ok = #True
 For i = 1 To 2000
-  hiKey = i
-  hiKey = hiKey << 32
-  If IntMap::Get(*hi, hiKey) <> i : ok = #False : Break : EndIf
+  highKey = i
+  highKey = highKey << 32
+  If IntMap::Get(*highKeys, highKey) <> i : ok = #False : Break : EndIf
 Next
 AssertEq(ok, #True, "All 2000 high keys retrievable")
 
 startSlot = 0
-While startSlot < *hi\slotsSize
-  If *hi\slots(startSlot) = 0
+While startSlot < *highKeys\indexSize
+  If *highKeys\indexSlots(startSlot) = 0
     Break ; Start on a free slot, so no run is split
   EndIf
   startSlot + 1
 Wend
-AssertEq(Bool(startSlot < *hi\slotsSize), #True, "Index has free slots (high keys)")
+AssertEq(Bool(startSlot < *highKeys\indexSize), #True, "Index has free slots (high keys)")
 
 maxRun = 0
 runLength = 0
-For i = 0 To *hi\slotsSize - 1
-  If *hi\slots((startSlot + i) & *hi\mask)
+For i = 0 To *highKeys\indexSize - 1
+  If *highKeys\indexSlots((startSlot + i) & *highKeys\indexMask)
     runLength + 1
     If runLength > maxRun
       maxRun = runLength
@@ -348,7 +348,7 @@ For i = 0 To *hi\slotsSize - 1
   EndIf
 Next
 AssertEq(Bool(maxRun < 256), #True, "Longest probe run below 256 for high keys (was " + Str(maxRun) + ")")
-IntMap::Free(*hi)
+IntMap::Free(*highKeys)
 
 PrintN("--- 7) Remove half (tombstones) + Compact ---")
 
@@ -444,25 +444,27 @@ AssertEq(IntMap::Get(@raw, 140), 40, "Get(140) after growth")
 PrintN("--- 9c) Automatic compaction instead of doubling ---")
 
 ; Covers the branch in `EnsureForInsert()` that compacts instead of doubling
-; when there are many holes (`count <= entriesCap/2`). A fresh map with a small
-; capacity so the path is definitely hit. Important: the insertion order must
-; survive the auto-compact too.
-Define.IntMap::IntMapData *ac = IntMap::New(16)
+; when there are many holes (`liveEntries <= entriesCapacity/2`). A fresh map
+; with a small capacity so the path is definitely hit. Important: the insertion
+; order must survive the auto-compact too.
+Define.IntMap::IntMapData *autoCompact = IntMap::New(16)
+; Fills the dense array exactly: `entriesUsed` = `entriesCapacity` = 16
 For i = 1 To 16
-  IntMap::Put(*ac, i, i) ; Dense array exactly full (used = cap = 16)
+  IntMap::Put(*autoCompact, i, i)
 Next
 For i = 1 To 12
-  IntMap::Remove(*ac, i) ; 12 holes, only 13..16 stay live
+  IntMap::Remove(*autoCompact, i) ; 12 holes, only 13..16 stay live
 Next
-AssertEq(IntMap::Count(*ac), 4, "Before auto-compact: 4 live entries")
-IntMap::Put(*ac, 17, 17) ; Triggers the auto-compact (instead of doubling)
-AssertEq(IntMap::Count(*ac), 5, "After auto-compact: Count correct")
-AssertEq(IntMap::Get(*ac, 13), 13, "After auto-compact: Get(13)")
-AssertEq(IntMap::Get(*ac, 16), 16, "After auto-compact: Get(16)")
-AssertEq(IntMap::Get(*ac, 17), 17, "After auto-compact: New key present")
-AssertEq(IntMap::Has(*ac, 1), #False, "After auto-compact: Deleted key gone")
-AssertStr(IterKeys(*ac), "13,14,15,16,17", "Order survives auto-compact")
-IntMap::Free(*ac)
+AssertEq(IntMap::Count(*autoCompact), 4, "Before auto-compact: 4 live entries")
+; Triggers the auto-compact (instead of doubling)
+IntMap::Put(*autoCompact, 17, 17)
+AssertEq(IntMap::Count(*autoCompact), 5, "After auto-compact: Count correct")
+AssertEq(IntMap::Get(*autoCompact, 13), 13, "After auto-compact: Get(13)")
+AssertEq(IntMap::Get(*autoCompact, 16), 16, "After auto-compact: Get(16)")
+AssertEq(IntMap::Get(*autoCompact, 17), 17, "After auto-compact: New key present")
+AssertEq(IntMap::Has(*autoCompact, 1), #False, "After auto-compact: Deleted key gone")
+AssertStr(IterKeys(*autoCompact), "13,14,15,16,17", "Order survives auto-compact")
+IntMap::Free(*autoCompact)
 
 PrintN("--- 9d) Init() on an already used structure ---")
 
@@ -470,37 +472,37 @@ PrintN("--- 9d) Init() on an already used structure ---")
 ; already in use. It is the only way to shrink the reserved capacity again -
 ; `Clear()` deliberately keeps it, and the lazy-init safety net in `Put()` never
 ; triggers on an initialized structure.
-Define.IntMap::IntMapData ri
-IntMap::Init(@ri, 16)
+Define.IntMap::IntMapData reinit
+IntMap::Init(@reinit, 16)
 For i = 1 To 5000
-  IntMap::Put(@ri, i, i)
+  IntMap::Put(@reinit, i, i)
 Next
-IntMap::Remove(@ri, 1) ; Leave a hole behind as well
-AssertEq(IntMap::Count(@ri), 4999, "Before re-init: 4999 live entries")
-AssertEq(Bool(ri\entriesCap >= 5000), #True, "Before re-init: Capacity has grown")
+IntMap::Remove(@reinit, 1) ; Leave a hole behind as well
+AssertEq(IntMap::Count(@reinit), 4999, "Before re-init: 4999 live entries")
+AssertEq(Bool(reinit\entriesCapacity >= 5000), #True, "Before re-init: Capacity has grown")
 
 ; (a) Re-init with a SMALLER capacity -> the arrays shrink
-IntMap::Init(@ri, 16)
-AssertEq(IntMap::Count(@ri), 0, "Re-init (shrink): Count reset")
-AssertEq(ri\used, 0, "Re-init (shrink): Used reset")
-AssertEq(ri\entriesCap, 16, "Re-init (shrink): Capacity back to 16")
-AssertEq(IntMap::Has(@ri, 100), #False, "Re-init (shrink): Old keys gone")
-AssertEq(IntMap::NextIndex(@ri, 0), -1, "Re-init (shrink): Iteration empty")
-IntMap::Put(@ri, 7, 77)
-AssertEq(IntMap::Get(@ri, 7), 77, "Re-init (shrink): Usable again")
-AssertStr(IterKeys(@ri), "7", "Re-init (shrink): Order starts fresh")
+IntMap::Init(@reinit, 16)
+AssertEq(IntMap::Count(@reinit), 0, "Re-init (shrink): Count reset")
+AssertEq(reinit\entriesUsed, 0, "Re-init (shrink): Used reset")
+AssertEq(reinit\entriesCapacity, 16, "Re-init (shrink): Capacity back to 16")
+AssertEq(IntMap::Has(@reinit, 100), #False, "Re-init (shrink): Old keys gone")
+AssertEq(IntMap::NextIndex(@reinit, 0), -1, "Re-init (shrink): Iteration empty")
+IntMap::Put(@reinit, 7, 77)
+AssertEq(IntMap::Get(@reinit, 7), 77, "Re-init (shrink): Usable again")
+AssertStr(IterKeys(@reinit), "7", "Re-init (shrink): Order starts fresh")
 
 ; (b) Re-init with a LARGER capacity -> pre-sizing for a known count
-IntMap::Init(@ri, 2048)
-AssertEq(ri\entriesCap, 2048, "Re-init (grow): Capacity pre-sized")
-AssertEq(IntMap::Count(@ri), 0, "Re-init (grow): Count reset")
-AssertEq(IntMap::Has(@ri, 7), #False, "Re-init (grow): Previous key gone")
+IntMap::Init(@reinit, 2048)
+AssertEq(reinit\entriesCapacity, 2048, "Re-init (grow): Capacity pre-sized")
+AssertEq(IntMap::Count(@reinit), 0, "Re-init (grow): Count reset")
+AssertEq(IntMap::Has(@reinit, 7), #False, "Re-init (grow): Previous key gone")
 For i = 1 To 2000
-  IntMap::Put(@ri, i * 3, i)
+  IntMap::Put(@reinit, i * 3, i)
 Next
-AssertEq(IntMap::Count(@ri), 2000, "Re-init (grow): Refilled")
-AssertEq(ri\entriesCap, 2048, "Re-init (grow): No growth step needed")
-AssertEq(IntMap::Get(@ri, 3000), 1000, "Re-init (grow): Value correct")
+AssertEq(IntMap::Count(@reinit), 2000, "Re-init (grow): Refilled")
+AssertEq(reinit\entriesCapacity, 2048, "Re-init (grow): No growth step needed")
+AssertEq(IntMap::Get(@reinit, 3000), 1000, "Re-init (grow): Value correct")
 
 PrintN("================================")
 PrintN("RESULT: " + Str(g_pass) + " PASS, " + Str(g_fail) + " FAIL")
